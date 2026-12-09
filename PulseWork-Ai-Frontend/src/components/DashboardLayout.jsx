@@ -1,6 +1,6 @@
 import { NavLink, useNavigate } from "react-router-dom";
 import { LayoutDashboard, PlusCircle, LogOut, BriefcaseBusiness, Sparkles, ListTodo, Bell, Settings, ShieldAlert, ClipboardList, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Logo from "@/components/Logo";
 import ProfilePhoto from "@/components/ProfilePhoto";
 import { heading } from "@/theme";
@@ -42,23 +42,56 @@ function DashboardLayout({ title, subtitle, children }) {
   const user = session?.user || {};
   const visibleLinks = session?.user?.role === "admin" ? adminLinks : userLinks;
 
+  const seenTaskIdsRef = useRef(null);
+
   useEffect(() => {
     const socket = connectSocket();
     let timerId;
-    const onTaskCreated = ({ task, assignedBy }) => {
-      if (session?.user?.role === "admin") return;
+    const showPopup = (task, assignedBy = "ADMIN") => {
       setTaskPopup({
         id: task?.id,
         title: task?.title || "New Task",
-        assignedBy: assignedBy || "ADMIN",
+        assignedBy,
       });
       if (timerId) clearTimeout(timerId);
       timerId = setTimeout(() => setTaskPopup(null), 12000);
     };
+
+    const onTaskCreated = ({ task, assignedBy }) => {
+      if (session?.user?.role === "admin") return;
+      if (task?.id && seenTaskIdsRef.current) seenTaskIdsRef.current.add(task.id);
+      showPopup(task, assignedBy || "ADMIN");
+    };
     socket.on("task:created", onTaskCreated);
+
+    let active = true;
+    let pollId;
+    if (session?.user?.role !== "admin") {
+      const checkNewTasks = () => {
+        apiRequest("/tasks?scope=mine")
+          .then(({ tasks }) => {
+            if (!active || !Array.isArray(tasks)) return;
+            if (!seenTaskIdsRef.current) {
+              seenTaskIdsRef.current = new Set(tasks.map((t) => t.id));
+              return;
+            }
+            const newest = tasks.find((t) => t.id && !seenTaskIdsRef.current.has(t.id));
+            for (const t of tasks) {
+              if (t.id) seenTaskIdsRef.current.add(t.id);
+            }
+            if (newest) showPopup(newest, "ADMIN");
+          })
+          .catch(() => {});
+      };
+      checkNewTasks();
+      pollId = setInterval(checkNewTasks, 4000);
+    }
+
     return () => {
+      active = false;
       socket.off("task:created", onTaskCreated);
       if (timerId) clearTimeout(timerId);
+      if (pollId) clearInterval(pollId);
     };
   }, [session?.user?.role]);
 

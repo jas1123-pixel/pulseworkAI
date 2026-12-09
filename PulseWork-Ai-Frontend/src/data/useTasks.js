@@ -17,13 +17,20 @@ export function useTasks(scope = "mine") {
 
   useEffect(() => {
     let active = true;
-    apiRequest(`/tasks?scope=${encodeURIComponent(scope)}`)
-      .then(({ tasks: savedTasks }) => {
-        if (active) setResult({ scope, tasks: savedTasks, error: "" });
-      })
-      .catch((requestError) => {
-        if (active) setResult({ scope, tasks: [], error: requestError.message });
-      });
+
+    const loadTasks = () => {
+      apiRequest(`/tasks?scope=${encodeURIComponent(scope)}`)
+        .then(({ tasks: savedTasks }) => {
+          if (active) setResult({ scope, tasks: savedTasks, error: "" });
+        })
+        .catch((requestError) => {
+          if (active) setResult((current) => ({ scope, tasks: current.scope === scope ? current.tasks : [], error: requestError.message }));
+        });
+    };
+
+    loadTasks();
+    const intervalId = setInterval(loadTasks, 4000);
+    window.addEventListener("focus", loadTasks);
 
     const socket = connectSocket();
     const onCreated = ({ task }) => {
@@ -54,6 +61,8 @@ export function useTasks(scope = "mine") {
 
     return () => {
       active = false;
+      clearInterval(intervalId);
+      window.removeEventListener("focus", loadTasks);
       socket.off("task:created", onCreated);
       socket.off("task:updated", onUpdated);
       socket.off("task:deleted", onDeleted);
